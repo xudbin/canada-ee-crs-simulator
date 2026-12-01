@@ -617,3 +617,29 @@ th {
     height: 220px;
   }
 }
+
+.language-fields {
+  margin: 0.7rem 0;
+  padding: 0.6rem;
+  border: 1px solid #ccd6df;
+  border-radius: 0.55rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+}
+.language-fields .field { grid-template-columns: 1.4rem minmax(0, 1fr); min-height: 0; gap: 0.25rem; padding: 0.25rem 0; }
+.language-fields .range-row { grid-template-columns: minmax(0, 1fr) 1.85rem; gap: 0.3rem; }
+.language-fields .range-row strong { min-width: 0; padding-inline: 0.15rem; }
+.language-fields legend { font-weight: 600; padding: 0 0.3rem; }
+.spouse-grid .language-fields { grid-column: 1 / -1; }
+.crs-notice {
+  background: #eef5fc;
+  border: 1px solid #c5d9eb;
+  border-radius: 0.55rem;
+  padding: 0.75rem;
+  margin-bottom: 0.85rem;
+  color: #193654;
+}
+.crs-help { font-size: 0.875rem; margin: 0.5rem 0; }
+.crs-notice a, .crs-help a { text-decoration: underline; }

@@ -9,36 +9,12 @@ import {
   ordinaryAnnual,
   ordinaryRounds,
   officialSources,
+  OFFICIAL_CALCULATOR,
+  HIGH_WAGE_OCCUPATIONS,
   type AnnualScore,
 } from "./data";
 
-type Education =
-  | "less"
-  | "secondary"
-  | "oneYear"
-  | "twoYear"
-  | "bachelor"
-  | "twoOrMore"
-  | "master"
-  | "phd";
-
-type Profile = {
-  age: number;
-  spouse: boolean;
-  education: Education;
-  firstLanguage: number;
-  secondLanguage: number;
-  canadianWork: number;
-  foreignWork: number;
-  spouseEducation: Education;
-  spouseLanguage: number;
-  spouseCanadianWork: number;
-  canadianStudy: "none" | "oneTwo" | "threePlus";
-  sibling: boolean;
-  pnp: boolean;
-  tradeCertificate: boolean;
-  outsideQuebec: boolean;
-};
+import { calculate, MAX_CRS, RULES_EFFECTIVE, type Education, type Levels, type Profile, type WageTier } from "./crs";
 
 type StreamMode = "french" | "ordinary";
 
@@ -48,7 +24,7 @@ const educationLabels: Record<Education, string> = {
   oneYear: "1 年高等教育",
   twoYear: "2 年高等教育",
   bachelor: "本科 / 3 年以上",
-  twoOrMore: "两个或以上学历",
+  twoOrMore: "两个或以上学历（至少一个为 3 年+）",
   master: "硕士 / 专业学位",
   phd: "博士",
 };
@@ -57,12 +33,15 @@ const initialProfile: Profile = {
   age: 29,
   spouse: false,
   education: "master",
-  firstLanguage: 7,
-  secondLanguage: 7,
+  firstOfficial: "english",
+  english: [7, 7, 7, 7],
+  french: [7, 7, 7, 7],
   canadianWork: 1,
+  highWageWork: "none",
+  highWageOffer: "none",
   foreignWork: 2,
   spouseEducation: "secondary",
-  spouseLanguage: 5,
+  spouseLanguage: [5, 5, 5, 5],
   spouseCanadianWork: 0,
   canadianStudy: "oneTwo",
   sibling: false,
@@ -71,245 +50,28 @@ const initialProfile: Profile = {
   outsideQuebec: true,
 };
 
-const clamp = (value: number, min: number, max: number) =>
-  Math.min(Math.max(value, min), max);
-
-function agePoints(age: number, spouse: boolean) {
-  if (age < 18 || age >= 45) return 0;
-  if (age <= 35) return spouse ? 100 : 110;
-  const single: Record<number, number> = {
-    36: 105,
-    37: 99,
-    38: 94,
-    39: 88,
-    40: 83,
-    41: 72,
-    42: 61,
-    43: 50,
-    44: 39,
-  };
-  const withSpouse: Record<number, number> = {
-    36: 95,
-    37: 90,
-    38: 85,
-    39: 80,
-    40: 75,
-    41: 70,
-    42: 60,
-    43: 50,
-    44: 40,
-  };
-  return spouse ? withSpouse[age] : single[age];
-}
-
-function educationPoints(level: Education, spouse: boolean) {
-  const single: Record<Education, number> = {
-    less: 0,
-    secondary: 30,
-    oneYear: 90,
-    twoYear: 98,
-    bachelor: 120,
-    twoOrMore: 128,
-    master: 135,
-    phd: 150,
-  };
-  const withSpouse: Record<Education, number> = {
-    less: 0,
-    secondary: 28,
-    oneYear: 84,
-    twoYear: 91,
-    bachelor: 112,
-    twoOrMore: 119,
-    master: 126,
-    phd: 140,
-  };
-  return spouse ? withSpouse[level] : single[level];
-}
-
-function firstLanguagePerAbility(clb: number, spouse: boolean) {
-  if (clb < 4) return 0;
-  if (clb <= 5) return 6;
-  if (clb === 6) return spouse ? 8 : 9;
-  if (clb === 7) return spouse ? 16 : 17;
-  if (clb === 8) return spouse ? 22 : 23;
-  if (clb === 9) return spouse ? 29 : 31;
-  return spouse ? 32 : 34;
-}
-
-function secondLanguagePerAbility(clb: number) {
-  if (clb < 5) return 0;
-  if (clb <= 6) return 1;
-  if (clb <= 8) return 3;
-  return 6;
-}
-
-function canadianWorkPoints(years: number, spouse: boolean) {
-  const y = clamp(years, 0, 5);
-  const single = [0, 40, 53, 64, 72, 80];
-  const withSpouse = [0, 35, 46, 56, 63, 70];
-  return spouse ? withSpouse[y] : single[y];
-}
-
-function spouseEducationPoints(level: Education) {
-  const table: Record<Education, number> = {
-    less: 0,
-    secondary: 2,
-    oneYear: 6,
-    twoYear: 7,
-    bachelor: 8,
-    twoOrMore: 9,
-    master: 10,
-    phd: 10,
-  };
-  return table[level];
-}
-
-function spouseLanguagePoints(clb: number) {
-  const perAbility = clb < 5 ? 0 : clb <= 6 ? 1 : clb <= 8 ? 3 : 5;
-  return perAbility * 4;
-}
-
-function spouseCanadianWorkPoints(years: number) {
-  return [0, 5, 7, 8, 9, 10][clamp(years, 0, 5)];
-}
-
-function isPostSecondary(level: Education) {
-  return !["less", "secondary"].includes(level);
-}
-
-function isLongCredential(level: Education) {
-  return ["bachelor", "twoOrMore", "master", "phd"].includes(level);
-}
-
-function transferability(profile: Profile) {
-  const clb = profile.firstLanguage;
-  const hasClb7 = clb >= 7;
-  const hasClb9 = clb >= 9;
-  const postSecondary = isPostSecondary(profile.education);
-  const longCredential = isLongCredential(profile.education);
-
-  const educationLanguage =
-    postSecondary && hasClb7
-      ? longCredential
-        ? hasClb9
-          ? 50
-          : 25
-        : hasClb9
-          ? 25
-          : 13
-      : 0;
-
-  const educationCanadianWork = postSecondary
-    ? profile.canadianWork >= 2
-      ? longCredential
-        ? 50
-        : 25
-      : profile.canadianWork >= 1
-        ? longCredential
-          ? 25
-          : 13
-        : 0
-    : 0;
-
-  const foreignLanguage =
-    profile.foreignWork >= 3 && hasClb7
-      ? hasClb9
-        ? 50
-        : 25
-      : profile.foreignWork >= 1 && hasClb7
-        ? hasClb9
-          ? 25
-          : 13
-        : 0;
-
-  const foreignCanadianWork =
-    profile.foreignWork >= 3 && profile.canadianWork >= 1
-      ? profile.canadianWork >= 2
-        ? 50
-        : 25
-      : profile.foreignWork >= 1 && profile.canadianWork >= 1
-        ? profile.canadianWork >= 2
-          ? 25
-          : 13
-        : 0;
-
-  const certificate =
-    profile.tradeCertificate && clb >= 5 ? (clb >= 7 ? 50 : 25) : 0;
-
-  const raw =
-    educationLanguage +
-    educationCanadianWork +
-    foreignLanguage +
-    foreignCanadianWork +
-    certificate;
-
-  return {
-    educationLanguage,
-    educationCanadianWork,
-    foreignLanguage,
-    foreignCanadianWork,
-    certificate,
-    total: Math.min(raw, 100),
-  };
-}
-
-function calculate(profile: Profile) {
-  const core =
-    agePoints(profile.age, profile.spouse) +
-    educationPoints(profile.education, profile.spouse) +
-    firstLanguagePerAbility(profile.firstLanguage, profile.spouse) * 4 +
-    Math.min(secondLanguagePerAbility(profile.secondLanguage) * 4, profile.spouse ? 22 : 24) +
-    canadianWorkPoints(profile.canadianWork, profile.spouse);
-
-  const spouse = profile.spouse
-    ? spouseEducationPoints(profile.spouseEducation) +
-      spouseLanguagePoints(profile.spouseLanguage) +
-      spouseCanadianWorkPoints(profile.spouseCanadianWork)
-    : 0;
-
-  const skills = transferability(profile);
-  const frenchBonus =
-    profile.secondLanguage >= 7
-      ? profile.firstLanguage >= 5
-        ? 50
-        : 25
-      : 0;
-  const extra =
-    frenchBonus +
-    (profile.canadianStudy === "oneTwo" ? 15 : profile.canadianStudy === "threePlus" ? 30 : 0) +
-    (profile.sibling ? 15 : 0) +
-    (profile.pnp ? 600 : 0);
-
-  return {
-    core,
-    spouse,
-    skills,
-    frenchBonus,
-    extra,
-    total: Math.min(1200, core + spouse + skills.total + extra),
-  };
-}
-
 function gap(score: number, target: number) {
   return score >= target ? `高 ${score - target} 分` : `低 ${target - score} 分`;
 }
 
 function buildSuggestions(profile: Profile, streamMode: StreamMode) {
+  const primaryMin = Math.min(...profile[profile.firstOfficial]);
+  const primaryLabel = profile.firstOfficial === "english" ? "英语 CLB" : "法语 NCLC";
   const frenchSuggestions = [
     {
       title: "把法语四项稳定到 NCLC 7+",
-      value: profile.secondLanguage >= 7 ? "已满足类别门槛" : `还差 ${7 - profile.secondLanguage} 个等级`,
-      priority: profile.secondLanguage >= 7 ? "完成" : "最高",
+      value: Math.min(...profile.french) >= 7 ? "已满足类别门槛" : `还差 ${7 - Math.min(...profile.french)} 个等级`,
+      priority: Math.min(...profile.french) >= 7 ? "完成" : "最高",
     },
     {
       title: "英语提升到 CLB 5+ 四项",
-      value: profile.firstLanguage >= 5 ? "法语额外分按 50 分计" : "可把法语额外分从 25 提到 50",
-      priority: profile.firstLanguage >= 5 ? "完成" : "高",
+      value: Math.min(...profile.english) >= 5 ? "法语额外分按 50 分计" : "可把法语额外分从 25 提到 50",
+      priority: Math.min(...profile.english) >= 5 ? "完成" : "高",
     },
     {
-      title: "英语冲 CLB 9",
-      value: profile.firstLanguage >= 9 ? "已触发高档转移分" : "可明显提高核心分和转移分",
-      priority: profile.firstLanguage >= 9 ? "完成" : "中",
+      title: `第一官方语言冲 ${primaryLabel} 9`,
+      value: primaryMin >= 9 ? "已触发高档转移分" : "可明显提高核心分和转移分",
+      priority: primaryMin >= 9 ? "完成" : "中",
     },
     {
       title: "加拿大工作经验累积",
@@ -318,7 +80,7 @@ function buildSuggestions(profile: Profile, streamMode: StreamMode) {
           ? "已进入更高转移分区间"
           : profile.canadianWork === 1
             ? "再到 2 年通常更有价值"
-            : "1 年即可带来核心分和转移分",
+            : "满 1 年可能影响核心分和技能转移分",
       priority: profile.canadianWork >= 2 ? "完成" : "中",
     },
     {
@@ -330,14 +92,14 @@ function buildSuggestions(profile: Profile, streamMode: StreamMode) {
 
   const ordinarySuggestions = [
     {
-      title: "英语冲 CLB 9+ 四项",
-      value: profile.firstLanguage >= 9 ? "已触发高档转移分" : "普通 EE 更依赖高语言和组合分",
-      priority: profile.firstLanguage >= 9 ? "完成" : "最高",
+      title: `第一官方语言冲 ${primaryLabel} 9+ 四项`,
+      value: primaryMin >= 9 ? "已触发高档转移分" : "普通 EE 更依赖高语言和组合分",
+      priority: primaryMin >= 9 ? "完成" : "最高",
     },
     {
-      title: "英语冲 CLB 10",
-      value: profile.firstLanguage >= 10 ? "第一语言核心分接近满档" : "可继续抬高核心语言分",
-      priority: profile.firstLanguage >= 10 ? "完成" : "高",
+      title: `第一官方语言冲 ${primaryLabel} 10`,
+      value: primaryMin >= 10 ? "第一语言核心分接近满档" : "可继续抬高核心语言分",
+      priority: primaryMin >= 10 ? "完成" : "高",
     },
     {
       title: "加拿大工作经验累积",
@@ -346,7 +108,7 @@ function buildSuggestions(profile: Profile, streamMode: StreamMode) {
           ? "已进入更高转移分区间"
           : profile.canadianWork === 1
             ? "再到 2 年通常更有价值"
-            : "1 年即可带来核心分和转移分",
+            : "满 1 年可能影响核心分和技能转移分",
       priority: profile.canadianWork >= 2 ? "完成" : "高",
     },
     {
@@ -356,8 +118,8 @@ function buildSuggestions(profile: Profile, streamMode: StreamMode) {
     },
     {
       title: "法语作为额外 CRS 加分",
-      value: profile.secondLanguage >= 7 ? "已计入法语额外分" : "即使不走法语类别，也可增加 CRS",
-      priority: profile.secondLanguage >= 7 ? "完成" : "中",
+      value: Math.min(...profile.french) >= 7 ? "已计入法语额外分" : "即使不走法语类别，也可增加 CRS",
+      priority: Math.min(...profile.french) >= 7 ? "完成" : "中",
     },
   ];
 
@@ -434,6 +196,28 @@ function NumberField({
   );
 }
 
+const wageTiers: { label: string; value: WageTier }[] = [
+  { label: "无符合条件的项目", value: "none" },
+  { label: "IRCC 1.3 倍档", value: "tier13" },
+  { label: "IRCC 1.5 倍档", value: "tier15" },
+  { label: "IRCC 2 倍档", value: "tier20" },
+];
+
+function LanguageFields({ label, value, onChange }: { label: string; value: Levels; onChange: (levels: Levels) => void }) {
+  return (
+    <fieldset className="language-fields">
+      <legend>{label}</legend>
+      {(["听", "说", "读", "写"] as const).map((ability, index) => (
+        <NumberField key={ability} label={ability} min={0} max={10} value={value[index]} onChange={(level) => {
+          const updated: Levels = [...value];
+          updated[index] = level;
+          onChange(updated);
+        }} />
+      ))}
+    </fieldset>
+  );
+}
+
 function Toggle({
   active,
   label,
@@ -451,7 +235,7 @@ function Toggle({
 }
 
 function ScoreChart({ rows, score }: { rows: AnnualScore[]; score: number }) {
-  const max = 900;
+  const max = Math.max(900, score, ...rows.map((row) => row.avg));
   const points = rows.map((row, index) => {
     const x = (index / (rows.length - 1)) * 100;
     const y = 100 - (row.avg / max) * 100;
@@ -494,21 +278,21 @@ export default function Home() {
   const streamAverage = Math.round(
     streamRounds.reduce((sum, round) => sum + round.crs, 0) / streamRounds.length,
   );
-  const eligibleFrench = profile.secondLanguage >= 7 && profile.outsideQuebec;
+  const eligibleFrench = Math.min(...profile.french) >= 7 && profile.outsideQuebec;
   const eligibleOrdinary = profile.outsideQuebec;
   const historyRows = historyView === "primary" ? primaryAnnual : expressEntryAnnual;
   const statusCard =
     streamMode === "french"
       ? {
-          title: "法语类别资格",
+          title: "法语类别语言条件",
           className: eligibleFrench ? "score-card eligible" : "score-card blocked",
-          value: eligibleFrench ? "具备资格" : "暂不具备",
-          note: "法语 NCLC 7+ 四项，且计划定居魁北克以外",
+          value: eligibleFrench ? "满足基本条件" : "未满足基本条件",
+          note: "法语四项 NCLC 7+、魁北克外定居；还须符合 EE 项目资格",
         }
       : {
           title: "普通 EE 参考",
           className: eligibleOrdinary ? "score-card eligible" : "score-card blocked",
-          value: eligibleOrdinary ? "可参与排序" : "先确认定居意向",
+          value: eligibleOrdinary ? "不判定入池资格" : "先确认定居意向",
           note: "仍需另行符合 FSW / CEC / FST 至少一个项目资格",
         };
 
@@ -550,7 +334,7 @@ export default function Home() {
             <span>1</span>
             <div>
               <h2>输入个人条件</h2>
-              <p>按 2025-03-25 后 CRS 规则估算，job offer 不再计额外分。</p>
+              <p>按 {RULES_EFFECTIVE} 起生效的 CRS 计分规则估算。</p>
             </div>
           </div>
 
@@ -573,26 +357,19 @@ export default function Home() {
             onChange={(value) => set("education", value)}
           />
 
-          <NumberField
-            label="英语 CLB 四项最低"
-            max={10}
-            min={0}
-            value={profile.firstLanguage}
-            onChange={(value) => set("firstLanguage", value)}
+          <SelectField
+            label="第一官方语言"
+            value={profile.firstOfficial}
+            options={[{ label: "英语", value: "english" }, { label: "法语", value: "french" }]}
+            onChange={(value) => set("firstOfficial", value)}
           />
-
-          <NumberField
-            label="法语 NCLC 四项最低"
-            max={10}
-            min={0}
-            value={profile.secondLanguage}
-            onChange={(value) => set("secondLanguage", value)}
-          />
+          <LanguageFields label="英语 CLB（无成绩填 0）" value={profile.english} onChange={(value) => set("english", value)} />
+          <LanguageFields label="法语 NCLC（无成绩填 0）" value={profile.french} onChange={(value) => set("french", value)} />
 
           <div className="field compact">
             <span>配偶 / 同居伴侣</span>
             <div className="toggle-row">
-              <Toggle active={!profile.spouse} label="无或不随行" onClick={() => set("spouse", false)} />
+              <Toggle active={!profile.spouse} label="无、不随行或已是加拿大公民／永久居民" onClick={() => set("spouse", false)} />
               <Toggle active={profile.spouse} label="随行" onClick={() => set("spouse", true)} />
             </div>
           </div>
@@ -608,13 +385,7 @@ export default function Home() {
                 value={profile.spouseEducation}
                 onChange={(value) => set("spouseEducation", value)}
               />
-              <NumberField
-                label="配偶语言 CLB"
-                max={10}
-                min={0}
-                value={profile.spouseLanguage}
-                onChange={(value) => set("spouseLanguage", value)}
-              />
+              <LanguageFields label="配偶第一官方语言 CLB / NCLC" value={profile.spouseLanguage} onChange={(value) => set("spouseLanguage", value)} />
               <NumberField
                 label="配偶加拿大工作"
                 max={5}
@@ -627,7 +398,7 @@ export default function Home() {
           )}
 
           <NumberField
-            label="加拿大工作经验"
+            label="近 10 年符合 CRS 条件的加拿大工作经验"
             max={5}
             min={0}
             suffix={profile.canadianWork >= 5 ? "+ 年" : " 年"}
@@ -635,8 +406,16 @@ export default function Home() {
             onChange={(value) => set("canadianWork", value)}
           />
 
+          {profile.canadianWork >= 1 && (
+            <SelectField label="合计满 12 个月的合格高薪职业经验：最高达标档"
+              value={profile.highWageWork} options={wageTiers} onChange={(value) => set("highWageWork", value)} />
+          )}
+          <SelectField label="符合 EE 要求的加拿大高薪工作邀约"
+            value={profile.highWageOffer} options={wageTiers} onChange={(value) => set("highWageOffer", value)} />
+          <p className="crs-help">请按 <a href={HIGH_WAGE_OCCUPATIONS}>IRCC 的 NOC 职业清单</a>选择档位，不按个人工资判断。经验可能跨多个职业累计；按达到 12 个月的最高档选。</p>
+
           <NumberField
-            label="境外工作经验"
+            label="近 10 年符合 CRS 条件的境外工作经验"
             max={3}
             min={0}
             suffix={profile.foreignWork >= 3 ? "+ 年" : " 年"}
@@ -645,7 +424,7 @@ export default function Home() {
           />
 
           <div className="field compact">
-            <span>加拿大境内学习经历</span>
+            <span>符合加分条件的加拿大高等教育</span>
             <div className="toggle-row three">
               <Toggle active={profile.canadianStudy === "none"} label="无" onClick={() => set("canadianStudy", "none")} />
               <Toggle active={profile.canadianStudy === "oneTwo"} label="1-2 年" onClick={() => set("canadianStudy", "oneTwo")} />
@@ -656,15 +435,15 @@ export default function Home() {
           <div className="check-grid">
             <label>
               <input checked={profile.sibling} type="checkbox" onChange={(event) => set("sibling", event.target.checked)} />
-              加拿大兄弟姐妹
+              本人或随行伴侣有符合条件的兄弟姐妹（18+，居加公民或永久居民）
             </label>
             <label>
               <input checked={profile.tradeCertificate} type="checkbox" onChange={(event) => set("tradeCertificate", event.target.checked)} />
-              加拿大技工资格证
+              有效的加拿大技工资格证
             </label>
             <label>
               <input checked={profile.pnp} type="checkbox" onChange={(event) => set("pnp", event.target.checked)} />
-              已获省提名 PNP
+              已获并接受省提名 PNP
             </label>
             <label>
               <input checked={profile.outsideQuebec} type="checkbox" onChange={(event) => set("outsideQuebec", event.target.checked)} />
@@ -682,11 +461,15 @@ export default function Home() {
             </div>
           </div>
 
+          <aside className="crs-notice" aria-label="版本与使用提示">
+            <strong>规则版本：{RULES_EFFECTIVE} · 抽选数据截至 {dataUpdated}</strong>
+            <p>本工具只估算分数，不判定入池或邀请资格。提交前请用 <a href={OFFICIAL_CALCULATOR}>IRCC 官方计算器</a>复核。</p>
+          </aside>
           <div className="score-grid">
             <article className="score-card primary">
               <p>CRS 总分</p>
               <strong>{result.total}</strong>
-              <span>/ 1200</span>
+              <span>/ {MAX_CRS}</span>
             </article>
             <article className={statusCard.className}>
               <p>{statusCard.title}</p>
@@ -714,6 +497,7 @@ export default function Home() {
             </div>
           </div>
 
+          <p className="crs-help">核心分含年龄 {result.age} 分、劳动力市场融入 {result.lmi.points} 分（工作经验 {result.lmi.work} 与邀约 {result.lmi.offer} 取较高，不相加）。</p>
           <div className="gap-grid">
             <article>
               <span>最近一次{streamLabel}抽选</span>
@@ -721,7 +505,7 @@ export default function Home() {
               <p>{latestRound.date}，{gap(result.total, latestRound.crs)}</p>
             </article>
             <article>
-              <span>{streamMode === "french" ? "2026 法语前 6 次平均" : "普通近 6 次平均"}</span>
+              <span>{streamMode === "french" ? "最近 6 次法语抽选均分" : "普通近 6 次平均"}</span>
               <strong>{recentSixAverage}</strong>
               <p>{gap(result.total, recentSixAverage)}</p>
             </article>
@@ -753,7 +537,7 @@ export default function Home() {
             <p>
               {streamMode === "french"
                 ? "法语类别自 2023 年启用；2017-2026 的 EE 总体分数用于观察大盘背景。"
-                : "普通/综合抽选指 General / No Program Specified；官方数据中该类最新轮次为 2024-04-23。"}
+                : `普通/综合抽选指 General / No Program Specified；官方数据中该类最新轮次为 ${ordinaryRounds[0].date}。`}
             </p>
           </div>
           <div className="toggle-row">
@@ -804,7 +588,7 @@ export default function Home() {
             IRCC 的类别抽选会先识别池中符合某一类别的候选人，再按 CRS 分数排序发出永久居民申请邀请。法语类别要求法语测试四项达到 NCLC 7 或以上。
           </p>
           <p>
-            CRS 官方页面说明，2025 年 3 月 25 日起当前和未来 EE 候选人的 job offer 额外分已移除；如果 job offer 是某些项目资格条件的一部分，仍应在 EE 档案中填写。
+            2026 年 11 月 3 日起，合格加拿大工作经验（年限分与高薪职业经验分）和合格高薪邀约二者取较高，不叠加。技能转移仍按符合条件的实际工作年限计算。
           </p>
         </article>
         <article>
@@ -812,7 +596,7 @@ export default function Home() {
           <p>
             本工具是学习和规划用估算器，不判断你是否符合 FSW、CEC 或 FST 等 EE 项目资格，也不构成移民建议。分数、类别、邀请频率和项目规则会变化。
           </p>
-          <p>数据来源截至 {dataUpdated}，历史邀请分数来自 IRCC Canada.ca 公开 JSON 数据。</p>
+          <p>历史邀请分数来自 IRCC 公开数据。历史分数包含旧计分规则下的轮次，不能当作新规则的预测；普通／综合不包含 CEC、PNP 等项目专场。</p>
         </article>
         <article className="sources">
           <h2>官方来源</h2>
