@@ -11,7 +11,7 @@ Live site: <https://ee.owcode.com>
 ## Features
 
 - Simulates CRS factors for age, education, official languages, work experience,
-  spouse factors, transferability, French-language bonus points, sibling points,
+  the November 2026 Labour Market Integration factor, spouse factors, transferability, French-language bonus points, sibling points,
   Canadian study, and provincial nomination.
 - Includes a French-language category mode and an ordinary EE mode.
 - Shows recent draw comparisons and historical annual CRS ranges.
@@ -32,11 +32,20 @@ immigration decisions.
 - IRCC category-based selection:
   <https://www.canada.ca/en/immigration-refugees-citizenship/services/immigrate-canada/express-entry/rounds-invitations/category-based-selection.html>
 - IRCC CRS criteria:
-  <https://www.canada.ca/en/immigration-refugees-citizenship/services/immigrate-canada/express-entry/eligibility/criteria-comprehensive-ranking-system/grid.html>
+  <https://www.canada.ca/en/immigration-refugees-citizenship/services/immigrate-canada/express-entry/check-score/crs-criteria.html>
 - IRCC CRS tool:
-  <https://ircc.canada.ca/english/immigrate/skilled/crs-tool.asp>
+  <https://www.canada.ca/en/immigration-refugees-citizenship/services/immigrate-canada/express-entry/check-score.html>
 
-The bundled CRS and draw reference data is in `app/data.ts`.
+The CRS engine is in `app/crs.ts`, using the November 3, 2026 grid (maximum
+1,270 points). It compares the high-wage offer with the sum of qualifying
+Canadian work-length and high-wage experience points, and uses the higher
+amount. Select an eligible tier using the official NOC list; the simulator
+does not verify work, an offer, or program eligibility.
+
+`app/draws.generated.ts` is a snapshot of the official IRCC feed.
+Refresh it with `node scripts/refresh-draws.mjs` (or give the script a local
+copy of that feed). General draws exclude program-specific and category
+rounds. Historical cutoffs can be based on older rules.
 
 ## Local Development
 
@@ -54,6 +63,7 @@ npm run dev
 Validate:
 
 ```bash
+npm test
 npm run lint
 npm run build
 ```

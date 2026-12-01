@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "EE 法语类别打分模拟器",
   description:
-    "加拿大 Express Entry 法语类别 CRS 估算、资格判断和历史邀请分数对比工具。",
+    "加拿大 Express Entry 法语类别 CRS 估算和历史邀请分数对比工具，不判定移民资格。",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",
